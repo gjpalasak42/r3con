@@ -2,7 +2,7 @@
 app.db
 
 # Node Modules
-node_modules
+node_modules/
  
 # Nmap scans
-public/nmap
+public/nmap/
