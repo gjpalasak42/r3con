@@ -472,4 +472,4 @@ For issues or questions, refer to the source code comments or create an issue in
 
 **Built for security professionals, by security professionals. Happy hacking!**
 
-**Thank you to the previous creator Landon Crabtree and the idea/template the tool SUGMANATS"**
+**Thank you to the previous creator Landon Crabtree and the idea/template from the tool SUGMANATS"**
