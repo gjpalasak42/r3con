@@ -440,7 +440,7 @@ The app includes automatic migration support for the CREDENTIALS table. Add simi
 
 ## License
 
-This project appears to be for educational/competition use. Check with the original author for licensing terms.
+This project is to be for educational/competition use **ONLY**.
 
 ## Contributing
 
@@ -471,3 +471,4 @@ For issues or questions, refer to the source code comments or create an issue in
 ---
 
 **Built for security professionals, by security professionals. Happy hacking!**
+**Thank you to the previous creator Landon Crabtree and the idea/template the tool SUGMANATS"
