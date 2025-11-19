@@ -1,0 +1,8 @@
+# Database 
+app.db
+
+# Node Modules
+node_modules
+ 
+# Nmap scans
+public/nmap
