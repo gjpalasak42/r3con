@@ -2,37 +2,28 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 
 test('importing database helpers does not open the application database', () => {
   const dbModulePath = require.resolve('../db');
   const adapterModulePath = require.resolve('../db/adapter');
-  const sqliteModulePath = require.resolve('better-sqlite3');
   const originalDbModule = require.cache[dbModulePath];
   const originalAdapterModule = require.cache[adapterModulePath];
-  const originalSqliteModule = require.cache[sqliteModulePath];
   let openCount = 0;
 
-  function FakeDatabase() {
-    openCount += 1;
-
-    return {
-      exec: () => {},
-      prepare: () => ({
-        all: () => [],
-      }),
-      transaction: (fn) => fn,
-      close: () => {},
-    };
-  }
-
   delete require.cache[dbModulePath];
-  delete require.cache[adapterModulePath];
-  require.cache[sqliteModulePath] = {
-    id: sqliteModulePath,
-    filename: sqliteModulePath,
+  require.cache[adapterModulePath] = {
+    id: adapterModulePath,
+    filename: adapterModulePath,
     loaded: true,
-    exports: FakeDatabase,
+    exports: {
+      createDatabase: () => {
+        openCount += 1;
+        return {};
+      },
+      initializeSchema: () => {},
+    },
   };
 
   try {
@@ -50,62 +41,25 @@ test('importing database helpers does not open the application database', () => 
 
     if (originalAdapterModule) {
       require.cache[adapterModulePath] = originalAdapterModule;
-    }
-
-    if (originalSqliteModule) {
-      require.cache[sqliteModulePath] = originalSqliteModule;
     } else {
-      delete require.cache[sqliteModulePath];
+      delete require.cache[adapterModulePath];
     }
   }
 });
 
-test('createDatabase returns the better-sqlite3 database instance without wrapping it', () => {
-  const adapterModulePath = require.resolve('../db/adapter');
-  const sqliteModulePath = require.resolve('better-sqlite3');
-  const originalAdapterModule = require.cache[adapterModulePath];
-  const originalSqliteModule = require.cache[sqliteModulePath];
-  const instances = [];
-
-  class FakeDatabase {
-    constructor(filename) {
-      this.filename = filename;
-      this.pragma = () => [];
-      instances.push(this);
-    }
-  }
-
-  delete require.cache[adapterModulePath];
-  require.cache[sqliteModulePath] = {
-    id: sqliteModulePath,
-    filename: sqliteModulePath,
-    loaded: true,
-    exports: FakeDatabase,
-  };
+test('createDatabase returns a node:sqlite DatabaseSync instance', () => {
+  const { createDatabase } = require('../db/adapter');
+  const db = createDatabase(':memory:');
 
   try {
-    const { createDatabase } = require('../db/adapter');
-    const db = createDatabase('/tmp/r3con-test.db');
-
-    assert.equal(db, instances[0]);
-    assert.equal(db.filename, '/tmp/r3con-test.db');
-    assert.equal(typeof db.pragma, 'function');
-    assert.equal(db.raw, undefined);
+    assert.ok(db instanceof DatabaseSync);
+    assert.equal(db.location(), null);
   } finally {
-    delete require.cache[adapterModulePath];
-    if (originalAdapterModule) {
-      require.cache[adapterModulePath] = originalAdapterModule;
-    }
-
-    if (originalSqliteModule) {
-      require.cache[sqliteModulePath] = originalSqliteModule;
-    } else {
-      delete require.cache[sqliteModulePath];
-    }
+    db.close();
   }
 });
 
-test('createDatabase exposes better-sqlite3-compatible helpers', () => {
+test('createDatabase exposes synchronous sqlite helpers used by the routes', () => {
   const { createDatabase } = require('../db');
   const dir = mkdtempSync(join(tmpdir(), 'r3con-db-'));
 
@@ -118,12 +72,18 @@ test('createDatabase exposes better-sqlite3-compatible helpers', () => {
 
     assert.equal(result.changes, 1);
     assert.equal(db.prepare('SELECT name FROM sample WHERE id = ?').get(result.lastInsertRowid).name, 'host-a');
-    assert.deepEqual(db.prepare('SELECT name FROM sample ORDER BY id').all(), [{ name: 'host-a' }]);
+    assert.deepEqual(db.prepare('SELECT name FROM sample ORDER BY id').all().map((row) => ({ ...row })), [{ name: 'host-a' }]);
 
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('package metadata does not depend on better-sqlite3', () => {
+  const packageJson = require('../package.json');
+
+  assert.equal(packageJson.dependencies['better-sqlite3'], undefined);
 });
 
 test('initializeSchema creates the application tables', () => {

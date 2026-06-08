@@ -18,7 +18,7 @@ A web-based reconnaissance and penetration testing data management platform desi
 ### Technology Stack
 
 - **Backend**: Node.js with Express.js
-- **Database**: SQLite3 (via better-sqlite3)
+- **Database**: SQLite via Node.js `node:sqlite`
 - **Template Engine**: Pug
 - **File Upload**: Multer
 - **XML Parsing**: xml2js (for Nmap results)

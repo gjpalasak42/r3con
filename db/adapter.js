@@ -1,10 +1,10 @@
 const path = require('path');
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '../app.db');
 
 function createDatabase(dbPath = DEFAULT_DB_PATH) {
-  return new Database(dbPath);
+  return new DatabaseSync(dbPath);
 }
 
 function initializeSchema(db) {
