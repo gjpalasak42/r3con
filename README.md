@@ -431,13 +431,13 @@ Automatically configured based on OS:
 ### Adding New Features
 
 1. Create route in `routes/` directory
-2. Add database tables in `app.js`
+2. Add database tables in `db/adapter.js`
 3. Create Pug template in `views/`
 4. Register route in `app.js`
 
 ### Database Migrations
 
-The app includes automatic migration support for the CREDENTIALS table. Add similar logic in `app.js` for new columns.
+The app includes automatic migration support for the CREDENTIALS table. Add similar logic in `db/adapter.js` for new columns.
 
 ## License
 
