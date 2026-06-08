@@ -4,15 +4,7 @@ const Database = require('better-sqlite3');
 const DEFAULT_DB_PATH = path.join(__dirname, '../app.db');
 
 function createDatabase(dbPath = DEFAULT_DB_PATH) {
-  const database = new Database(dbPath);
-
-  return {
-    exec: (sql) => database.exec(sql),
-    prepare: (sql) => database.prepare(sql),
-    transaction: (fn) => database.transaction(fn),
-    close: () => database.close(),
-    raw: database,
-  };
+  return new Database(dbPath);
 }
 
 function initializeSchema(db) {

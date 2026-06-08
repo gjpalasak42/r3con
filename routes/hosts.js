@@ -1,6 +1,4 @@
 var express = require('express');
-var fs = require('fs');
-var path = require('path');
 var db = require('../db').db;
 const ipaddr = require('ipaddr.js');
 var router = express.Router();

@@ -5,7 +5,9 @@ var cookieParser = require('cookie-parser');
 var logger = require('morgan');
 var process = require('process');
 var fs = require('fs');
-require('./db').db;
+var db = require('./db');
+
+db.getDatabase();
 
 // Create dir public/nmap if it doesn't exist
 if (!fs.existsSync(path.join(__dirname, 'public/nmap'))) {

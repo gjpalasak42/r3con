@@ -104,6 +104,7 @@ File management system
 
 - Node.js 24 LTS
 - npm (comes with Node.js)
+- nvm (optional, for reading the included `.nvmrc`)
 
 ### Installation
 
@@ -116,7 +117,7 @@ cd r3con
 2. Install dependencies:
 
 ```bash
-nvm use
+nvm use # optional when you manage Node.js with nvm
 npm install
 ```
 

@@ -60,6 +60,51 @@ test('importing database helpers does not open the application database', () => 
   }
 });
 
+test('createDatabase returns the better-sqlite3 database instance without wrapping it', () => {
+  const adapterModulePath = require.resolve('../db/adapter');
+  const sqliteModulePath = require.resolve('better-sqlite3');
+  const originalAdapterModule = require.cache[adapterModulePath];
+  const originalSqliteModule = require.cache[sqliteModulePath];
+  const instances = [];
+
+  class FakeDatabase {
+    constructor(filename) {
+      this.filename = filename;
+      this.pragma = () => [];
+      instances.push(this);
+    }
+  }
+
+  delete require.cache[adapterModulePath];
+  require.cache[sqliteModulePath] = {
+    id: sqliteModulePath,
+    filename: sqliteModulePath,
+    loaded: true,
+    exports: FakeDatabase,
+  };
+
+  try {
+    const { createDatabase } = require('../db/adapter');
+    const db = createDatabase('/tmp/r3con-test.db');
+
+    assert.equal(db, instances[0]);
+    assert.equal(db.filename, '/tmp/r3con-test.db');
+    assert.equal(typeof db.pragma, 'function');
+    assert.equal(db.raw, undefined);
+  } finally {
+    delete require.cache[adapterModulePath];
+    if (originalAdapterModule) {
+      require.cache[adapterModulePath] = originalAdapterModule;
+    }
+
+    if (originalSqliteModule) {
+      require.cache[sqliteModulePath] = originalSqliteModule;
+    } else {
+      delete require.cache[sqliteModulePath];
+    }
+  }
+});
+
 test('createDatabase exposes better-sqlite3-compatible helpers', () => {
   const { createDatabase } = require('../db');
   const dir = mkdtempSync(join(tmpdir(), 'r3con-db-'));
