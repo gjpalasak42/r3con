@@ -4,6 +4,62 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 
+test('importing database helpers does not open the application database', () => {
+  const dbModulePath = require.resolve('../db');
+  const adapterModulePath = require.resolve('../db/adapter');
+  const sqliteModulePath = require.resolve('better-sqlite3');
+  const originalDbModule = require.cache[dbModulePath];
+  const originalAdapterModule = require.cache[adapterModulePath];
+  const originalSqliteModule = require.cache[sqliteModulePath];
+  let openCount = 0;
+
+  function FakeDatabase() {
+    openCount += 1;
+
+    return {
+      exec: () => {},
+      prepare: () => ({
+        all: () => [],
+      }),
+      transaction: (fn) => fn,
+      close: () => {},
+    };
+  }
+
+  delete require.cache[dbModulePath];
+  delete require.cache[adapterModulePath];
+  require.cache[sqliteModulePath] = {
+    id: sqliteModulePath,
+    filename: sqliteModulePath,
+    loaded: true,
+    exports: FakeDatabase,
+  };
+
+  try {
+    const { createDatabase, initializeSchema } = require('../db');
+
+    assert.equal(typeof createDatabase, 'function');
+    assert.equal(typeof initializeSchema, 'function');
+    assert.equal(openCount, 0);
+  } finally {
+    delete require.cache[dbModulePath];
+    delete require.cache[adapterModulePath];
+    if (originalDbModule) {
+      require.cache[dbModulePath] = originalDbModule;
+    }
+
+    if (originalAdapterModule) {
+      require.cache[adapterModulePath] = originalAdapterModule;
+    }
+
+    if (originalSqliteModule) {
+      require.cache[sqliteModulePath] = originalSqliteModule;
+    } else {
+      delete require.cache[sqliteModulePath];
+    }
+  }
+});
+
 test('createDatabase exposes better-sqlite3-compatible helpers', () => {
   const { createDatabase } = require('../db');
   const dir = mkdtempSync(join(tmpdir(), 'r3con-db-'));
