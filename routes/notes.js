@@ -1,7 +1,7 @@
 var express = require('express');
 var fs = require('fs');
 var path = require('path');
-var db = require('better-sqlite3')(path.join(__dirname, '../app.db'));
+var db = require('../db').db;
 var router = express.Router();
 
   // CREATE TABLE IF NOT EXISTS SERVICES (

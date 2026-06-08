@@ -3,7 +3,7 @@ var express = require('express');
 var router = express.Router();
 var fs = require('fs');
 var path = require('path');
-var db = require('better-sqlite3')(path.join(__dirname, '../app.db'));
+var db = require('../db').db;
 
 // PUT route for updating a credential by id
 router.put('/:id', function(req, res, next) {

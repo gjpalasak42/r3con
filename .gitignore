@@ -6,3 +6,7 @@ node_modules/
  
 # Nmap scans
 public/nmap/
+
+# Local Codex planning artifacts
+docs/superpowers/plans/
+docs/superpowers/specs/

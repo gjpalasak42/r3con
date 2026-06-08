@@ -102,7 +102,7 @@ File management system
 
 ### Prerequisites
 
-- Node.js (v12 or higher)
+- Node.js 24 LTS
 - npm (comes with Node.js)
 
 ### Installation
@@ -116,6 +116,7 @@ cd r3con
 2. Install dependencies:
 
 ```bash
+nvm use
 npm install
 ```
 

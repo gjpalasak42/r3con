@@ -2,7 +2,7 @@ var express = require('express');
 var fs = require('fs');
 var path = require('path');
 var multer = require('multer');
-var db = require('better-sqlite3')(path.join(__dirname, '../app.db'));
+var db = require('../db').db;
 var router = express.Router();
 
 // Configure multer for file uploads
