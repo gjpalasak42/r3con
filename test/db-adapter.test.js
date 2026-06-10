@@ -62,9 +62,10 @@ test('createDatabase returns a node:sqlite DatabaseSync instance', () => {
 test('createDatabase exposes synchronous sqlite helpers used by the routes', () => {
   const { createDatabase } = require('../db');
   const dir = mkdtempSync(join(tmpdir(), 'r3con-db-'));
+  let db;
 
   try {
-    const db = createDatabase(join(dir, 'app.db'));
+    db = createDatabase(join(dir, 'app.db'));
     db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
 
     const insert = db.prepare('INSERT INTO sample (name) VALUES (?)');
@@ -74,8 +75,11 @@ test('createDatabase exposes synchronous sqlite helpers used by the routes', () 
     assert.equal(db.prepare('SELECT name FROM sample WHERE id = ?').get(result.lastInsertRowid).name, 'host-a');
     assert.deepEqual(db.prepare('SELECT name FROM sample ORDER BY id').all().map((row) => ({ ...row })), [{ name: 'host-a' }]);
 
-    db.close();
   } finally {
+    if (db) {
+      db.close();
+    }
+
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -89,9 +93,10 @@ test('package metadata does not depend on better-sqlite3', () => {
 test('initializeSchema creates the application tables', () => {
   const { createDatabase, initializeSchema } = require('../db');
   const dir = mkdtempSync(join(tmpdir(), 'r3con-schema-'));
+  let db;
 
   try {
-    const db = createDatabase(join(dir, 'app.db'));
+    db = createDatabase(join(dir, 'app.db'));
     initializeSchema(db);
 
     const tables = db
@@ -116,8 +121,11 @@ test('initializeSchema creates the application tables', () => {
       'created_at',
     ]);
 
-    db.close();
   } finally {
+    if (db) {
+      db.close();
+    }
+
     rmSync(dir, { recursive: true, force: true });
   }
 });
