@@ -18,7 +18,7 @@ A web-based reconnaissance and penetration testing data management platform desi
 ### Technology Stack
 
 - **Backend**: Node.js with Express.js
-- **Database**: SQLite3 (via better-sqlite3)
+- **Database**: SQLite via Node.js `node:sqlite`
 - **Template Engine**: Pug
 - **File Upload**: Multer
 - **XML Parsing**: xml2js (for Nmap results)
@@ -102,8 +102,9 @@ File management system
 
 ### Prerequisites
 
-- Node.js (v12 or higher)
+- Node.js 24 LTS
 - npm (comes with Node.js)
+- nvm (optional, for reading the included `.nvmrc`)
 
 ### Installation
 
@@ -116,6 +117,7 @@ cd r3con
 2. Install dependencies:
 
 ```bash
+nvm use # optional when you manage Node.js with nvm
 npm install
 ```
 
@@ -430,13 +432,13 @@ Automatically configured based on OS:
 ### Adding New Features
 
 1. Create route in `routes/` directory
-2. Add database tables in `app.js`
+2. Add database tables in `db/adapter.js`
 3. Create Pug template in `views/`
 4. Register route in `app.js`
 
 ### Database Migrations
 
-The app includes automatic migration support for the CREDENTIALS table. Add similar logic in `app.js` for new columns.
+The app includes automatic migration support for the CREDENTIALS table. Add similar logic in `db/adapter.js` for new columns.
 
 ## License
 

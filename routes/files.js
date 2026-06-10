@@ -2,7 +2,7 @@ var express = require('express');
 var fs = require('fs');
 var path = require('path');
 var multer = require('multer');
-var db = require('better-sqlite3')(path.join(__dirname, '../app.db'));
+var db = require('../db').db;
 var router = express.Router();
 
 // Configure multer for file uploads
@@ -33,28 +33,7 @@ router.get('/', function(req, res, next) {
     sortBy = 'created_at',
     sortOrder = 'DESC'
   } = req.query;
-  
-  // Ensure FILES table exists
-  try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS FILES (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          filename TEXT NOT NULL,
-          original_name TEXT NOT NULL,
-          file_path TEXT NOT NULL,
-          file_size INTEGER NOT NULL,
-          mime_type TEXT,
-          tags TEXT,
-          description TEXT,
-          uploaded_by TEXT,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-  } catch (error) {
-    console.error('Error creating FILES table:', error);
-    return res.status(500).json({ error: 'Database error' });
-  }
-  
+
   // Validate sort parameters
   const validSortFields = ['id', 'filename', 'original_name', 'file_size', 'mime_type', 'tags', 'created_at'];
   const validSortOrders = ['ASC', 'DESC'];
