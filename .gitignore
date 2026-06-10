@@ -3,6 +3,9 @@ app.db
 
 # Node Modules
 node_modules/
+
+# macOS Finder metadata
+.DS_Store
  
 # Nmap scans
 public/nmap/
