@@ -12,6 +12,8 @@ var archiver = require('archiver');
 var detect = require('detect-file-type');
 var yauzl = require("yauzl");
 var detectFileType = promisify(detect.fromBuffer);
+var MAX_ZIP_ENTRIES = getPositiveIntegerEnv('NMAP_ZIP_MAX_ENTRIES', 1000);
+var MAX_ZIP_UNCOMPRESSED_BYTES = getPositiveIntegerEnv('NMAP_ZIP_MAX_UNCOMPRESSED_BYTES', 100 * 1024 * 1024);
 
   // CREATE TABLE IF NOT EXISTS SERVICES (
   //     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,6 +89,32 @@ function makeHttpError(status, message) {
   return error;
 }
 
+function getPositiveIntegerEnv(name, fallback) {
+  const value = process.env[name];
+  if (value === undefined) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return fallback;
+  }
+
+  return parsed;
+}
+
+function formatErrorMessage(error) {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  if (typeof error === 'string') {
+    return error;
+  }
+
+  return String(error);
+}
+
 function isUnsafeZipNameError(error) {
   // Yauzl rejects traversal names before yielding an entry, so map those to 400.
   return error && typeof error.message === 'string' && (
@@ -107,34 +135,57 @@ function getSafeZipOutputPath(extractDir, entryName) {
   return outputPath;
 }
 
+function validateZipEntryLimits(entry, totals) {
+  totals.entries += 1;
+  if (totals.entries > MAX_ZIP_ENTRIES) {
+    throw makeHttpError(413, 'ZIP upload contains too many entries');
+  }
+
+  totals.uncompressedBytes += entry.uncompressedSize || 0;
+  if (totals.uncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+    throw makeHttpError(413, 'ZIP upload exceeds maximum uncompressed size');
+  }
+}
+
 async function extractZipXmlFiles(zipBuffer) {
   const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), 'r3con-nmap-'));
   const zipPath = path.join(extractDir, 'nmap_scan.zip');
 
   try {
     fs.writeFileSync(zipPath, zipBuffer);
-    const zipfile = await yauzl.openPromise(zipPath);
-    const extractedFiles = [];
+    const zipfile = await yauzl.openPromise(zipPath, { autoClose: false });
 
-    // Stream each ZIP entry into an app-owned temp directory before importing XML.
-    for await (const entry of zipfile.eachEntry()) {
-      const outputFile = getSafeZipOutputPath(extractDir, entry.fileName);
+    try {
+      const extractedFiles = [];
+      const totals = { entries: 0, uncompressedBytes: 0 };
 
-      if (/\/$/.test(entry.fileName)) {
-        fs.mkdirSync(outputFile, { recursive: true });
-        continue;
+      if (zipfile.entryCount > MAX_ZIP_ENTRIES) {
+        throw makeHttpError(413, 'ZIP upload contains too many entries');
       }
 
-      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
-      const readStream = await zipfile.openReadStreamPromise(entry);
-      await pipeline(readStream, fs.createWriteStream(outputFile));
-      extractedFiles.push(outputFile);
-    }
+      // Stream each ZIP entry into an app-owned temp directory before importing XML.
+      for await (const entry of zipfile.eachEntry()) {
+        validateZipEntryLimits(entry, totals);
+        const outputFile = getSafeZipOutputPath(extractDir, entry.fileName);
 
-    return {
-      extractDir,
-      xmlFiles: extractedFiles.filter(file => file.endsWith('.xml')),
-    };
+        if (/\/$/.test(entry.fileName)) {
+          fs.mkdirSync(outputFile, { recursive: true });
+          continue;
+        }
+
+        fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+        const readStream = await zipfile.openReadStreamPromise(entry);
+        await pipeline(readStream, fs.createWriteStream(outputFile));
+        extractedFiles.push(outputFile);
+      }
+
+      return {
+        extractDir,
+        xmlFiles: extractedFiles.filter(file => file.endsWith('.xml')),
+      };
+    } finally {
+      zipfile.close();
+    }
   } catch (error) {
     fs.rmSync(extractDir, { recursive: true, force: true });
 
@@ -280,6 +331,10 @@ router.post('/nmap_upload', async function(req, res, next) {
 
   try {
     const result = await detectFileType(nmapScanBuffer);
+    if (!result || !result.mime) {
+      throw makeHttpError(400, 'Unsupported nmap upload type');
+    }
+
     switch (result.mime) {
       case 'application/xml':
         // Handling XML files
@@ -294,7 +349,7 @@ router.post('/nmap_upload', async function(req, res, next) {
             importXMLToDatabase(nmapScans[i]);
           } catch (error) {
             console.error('Error importing XML to database:', error);
-            return res.status(500).json({ error: error });
+            return res.status(500).json({ error: formatErrorMessage(error) });
           }
           console.log(`Writing nmap scan to public/nmap/nmap_${currCount + i}.xml`);
           const filename = path.join(__dirname, `../public/nmap/nmap_${currCount + i}.xml`);
@@ -317,7 +372,7 @@ router.post('/nmap_upload', async function(req, res, next) {
               importXMLToDatabase(xmlContent);
             } catch (error) {
               console.error('Error importing XML to database:', error);
-              return res.status(500).json({ error: error });
+              return res.status(500).json({ error: formatErrorMessage(error) });
             }
             console.log(`Writing nmap scan to public/nmap/nmap_${currCount + i}.xml`);
             const filename = path.join(__dirname, `../public/nmap/nmap_${currCount + i}.xml`);
@@ -331,12 +386,15 @@ router.post('/nmap_upload', async function(req, res, next) {
           }
         }
         break;
+
+      default:
+        throw makeHttpError(400, `Unsupported nmap upload type: ${result.mime}`);
     }
   } catch (error) {
     if (!error.status || error.status >= 500) {
       console.error(error);
     }
-    return res.status(error.status || 500).json({ error: error.message || error });
+    return res.status(error.status || 500).json({ error: formatErrorMessage(error) });
   }
 });
 

@@ -34,6 +34,10 @@ function createZipBase64(filename, content) {
   return Buffer.from(zipData, 'binary').toString('base64');
 }
 
+function bufferToBase64(buffer) {
+  return Buffer.from(buffer).toString('base64');
+}
+
 async function withServer(app, callback) {
   const server = http.createServer(app);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -46,15 +50,16 @@ async function withServer(app, callback) {
   }
 }
 
-async function postNmapUpload(baseUrl, nmapScan) {
+async function postNmapUpload(baseUrl, nmapScan, options = {}) {
   return fetch(`${baseUrl}/nmap_upload`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nmap_scan: nmapScan })
+    body: JSON.stringify({ nmap_scan: nmapScan }),
+    signal: options.signal,
   });
 }
 
-async function withNmapUploadApp(callback) {
+async function withNmapUploadApp(callback, options = {}) {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'r3con-upload-test-'));
 
   const { createDatabase, initializeSchema } = require('../db');
@@ -66,6 +71,11 @@ async function withNmapUploadApp(callback) {
   const restoreTemporaryDatabase = installTemporaryDatabase(db);
   const previousTmpdir = process.env.TMPDIR;
   process.env.TMPDIR = tmpRoot;
+  const envKeys = Object.keys(options.env || {});
+  const previousEnv = new Map(envKeys.map(key => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(options.env || {})) {
+    process.env[key] = value;
+  }
 
   const routePath = require.resolve('../routes/index');
   delete require.cache[routePath];
@@ -85,6 +95,14 @@ async function withNmapUploadApp(callback) {
     await withServer(app, baseUrl => callback({ baseUrl, db, tmpRoot }));
   } finally {
     process.env.TMPDIR = previousTmpdir;
+    for (const key of envKeys) {
+      const previousValue = previousEnv.get(key);
+      if (previousValue === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = previousValue;
+      }
+    }
     delete require.cache[routePath];
     for (const file of fs.readdirSync(nmapDir)) {
       if (!existingNmapFiles.has(file)) {
@@ -93,6 +111,17 @@ async function withNmapUploadApp(callback) {
     }
     db.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+async function withSuppressedConsoleError(callback) {
+  const originalConsoleError = console.error;
+  console.error = () => {};
+
+  try {
+    await callback();
+  } finally {
+    console.error = originalConsoleError;
   }
 }
 
@@ -132,5 +161,54 @@ test('ZIP nmap upload rejects entries outside the extraction directory', async (
 
     assert.equal(response.status, 400, await response.text());
     assert.equal(fs.readFileSync(sentinelPath, 'utf8'), 'keep me');
+  });
+});
+
+test('nmap upload rejects unrecognized file signatures', async () => {
+  await withNmapUploadApp(async ({ baseUrl }) => {
+    const response = await postNmapUpload(baseUrl, bufferToBase64(Buffer.from('not xml or zip')));
+    const body = await response.json();
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error, 'Unsupported nmap upload type');
+  });
+});
+
+test('nmap upload rejects unsupported detected MIME types', async () => {
+  await withNmapUploadApp(async ({ baseUrl }) => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const response = await postNmapUpload(baseUrl, bufferToBase64(pngHeader), {
+      signal: AbortSignal.timeout(1000),
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error, 'Unsupported nmap upload type: image/png');
+  });
+});
+
+test('ZIP nmap upload reports malformed XML errors', async () => {
+  await withSuppressedConsoleError(async () => {
+    await withNmapUploadApp(async ({ baseUrl }) => {
+      const nmapScan = createZipBase64('scan.xml', '<nmaprun>');
+      const response = await postNmapUpload(baseUrl, nmapScan);
+      const body = await response.json();
+
+      assert.equal(response.status, 500);
+      assert.match(body.error, /Unclosed root tag/);
+    });
+  });
+});
+
+test('ZIP nmap upload rejects oversized uncompressed content', async () => {
+  await withNmapUploadApp(async ({ baseUrl }) => {
+    const nmapScan = createZipBase64('scan.xml', '<nmaprun></nmaprun>');
+    const response = await postNmapUpload(baseUrl, nmapScan);
+    const body = await response.json();
+
+    assert.equal(response.status, 413);
+    assert.equal(body.error, 'ZIP upload exceeds maximum uncompressed size');
+  }, {
+    env: { NMAP_ZIP_MAX_UNCOMPRESSED_BYTES: '8' },
   });
 });
