@@ -3,12 +3,15 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 var process = require('process');
+var { pipeline } = require('stream/promises');
+var { promisify } = require('util');
 var db = require('../db').db;
 var router = express.Router();
 var xml2js = require('xml2js');
 var archiver = require('archiver');
 var detect = require('detect-file-type');
 var yauzl = require("yauzl");
+var detectFileType = promisify(detect.fromBuffer);
 
   // CREATE TABLE IF NOT EXISTS SERVICES (
   //     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,6 +79,71 @@ function findXMLFiles(folderPath) {
   });
 
   return xmlFiles;
+}
+
+function makeHttpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function isUnsafeZipNameError(error) {
+  // Yauzl rejects traversal names before yielding an entry, so map those to 400.
+  return error && typeof error.message === 'string' && (
+    error.message.startsWith('invalid characters in fileName:') ||
+    error.message.startsWith('absolute path:') ||
+    error.message.startsWith('invalid relative path:')
+  );
+}
+
+function getSafeZipOutputPath(extractDir, entryName) {
+  const outputPath = path.resolve(extractDir, entryName);
+  const safeRoot = path.resolve(extractDir) + path.sep;
+
+  if (!outputPath.startsWith(safeRoot)) {
+    throw makeHttpError(400, 'ZIP entry path escapes extraction directory');
+  }
+
+  return outputPath;
+}
+
+async function extractZipXmlFiles(zipBuffer) {
+  const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), 'r3con-nmap-'));
+  const zipPath = path.join(extractDir, 'nmap_scan.zip');
+
+  try {
+    fs.writeFileSync(zipPath, zipBuffer);
+    const zipfile = await yauzl.openPromise(zipPath);
+    const extractedFiles = [];
+
+    // Stream each ZIP entry into an app-owned temp directory before importing XML.
+    for await (const entry of zipfile.eachEntry()) {
+      const outputFile = getSafeZipOutputPath(extractDir, entry.fileName);
+
+      if (/\/$/.test(entry.fileName)) {
+        fs.mkdirSync(outputFile, { recursive: true });
+        continue;
+      }
+
+      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+      const readStream = await zipfile.openReadStreamPromise(entry);
+      await pipeline(readStream, fs.createWriteStream(outputFile));
+      extractedFiles.push(outputFile);
+    }
+
+    return {
+      extractDir,
+      xmlFiles: extractedFiles.filter(file => file.endsWith('.xml')),
+    };
+  } catch (error) {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+
+    if (isUnsafeZipNameError(error)) {
+      throw makeHttpError(400, error.message);
+    }
+
+    throw error;
+  }
 }
 
 function importXMLToDatabase(xmlString) {
@@ -200,21 +268,18 @@ router.get('/', function(req, res, next) {
   return res.render('index');
 });
 
-router.post('/nmap_upload', function(req, res, next) {
+router.post('/nmap_upload', async function(req, res, next) {
   if (!req.body.nmap_scan) {
     return res.status(400).json({ error: 'No nmap file uploaded' });
   }
 
   const nmapScan = req.body.nmap_scan;
-  const nmapScanContent = Buffer.from(nmapScan, 'base64').toString('ascii').trim();
+  const nmapScanBuffer = Buffer.from(nmapScan, 'base64');
+  const nmapScanContent = nmapScanBuffer.toString('ascii').trim();
   const currCount = fs.readdirSync(path.join(__dirname, '../public/nmap')).length;
 
-  detect.fromBuffer(Buffer.from(nmapScan, 'base64'), function(err, result) {
-    if (err) {
-      console.error(err);
-      return res.status(500).json({ error: err });
-    }
-
+  try {
+    const result = await detectFileType(nmapScanBuffer);
     switch (result.mime) {
       case 'application/xml':
         // Handling XML files
@@ -240,113 +305,39 @@ router.post('/nmap_upload', function(req, res, next) {
 
       case 'application/zip':
         console.log('Extracting zip file');
+        let extractedZip;
 
-        const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), 'r3con-nmap-'));
-        const zipBuffer = Buffer.from(nmapScan, 'base64');
-        const zipPath = path.join(extractDir, 'nmap_scan.zip');
-        fs.writeFileSync(zipPath, zipBuffer);
-        let zipResponseSent = false;
-        const cleanupExtractDir = () => fs.rmSync(extractDir, { recursive: true, force: true });
-        const failZipUpload = (status, error) => {
-          if (zipResponseSent) {
-            return;
+        try {
+          extractedZip = await extractZipXmlFiles(nmapScanBuffer);
+          console.log(`Found ${extractedZip.xmlFiles.length} XML files`);
+
+          for (let i = 0; i < extractedZip.xmlFiles.length; i++) {
+            try {
+              const xmlContent = fs.readFileSync(extractedZip.xmlFiles[i], 'utf8');
+              importXMLToDatabase(xmlContent);
+            } catch (error) {
+              console.error('Error importing XML to database:', error);
+              return res.status(500).json({ error: error });
+            }
+            console.log(`Writing nmap scan to public/nmap/nmap_${currCount + i}.xml`);
+            const filename = path.join(__dirname, `../public/nmap/nmap_${currCount + i}.xml`);
+            fs.copyFileSync(extractedZip.xmlFiles[i], filename);
           }
 
-          zipResponseSent = true;
-          cleanupExtractDir();
-          return res.status(status).json({ error: error });
-        };
-        const finishZipUpload = (xmlCount) => {
-          if (zipResponseSent) {
-            return;
+          res.json({ success: true, message: `Extracted ${extractedZip.xmlFiles.length} nmap scans` });
+        } finally {
+          if (extractedZip) {
+            fs.rmSync(extractedZip.extractDir, { recursive: true, force: true });
           }
-
-          zipResponseSent = true;
-          cleanupExtractDir();
-          return res.json({ success: true, message: `Extracted ${xmlCount} nmap scans` });
-        };
-
-        // Start the extraction process
-        yauzl.open(zipPath, { lazyEntries: true }, function(err, zipfile) {
-          if (err) {
-            return failZipUpload(500, err);
-          }
-
-          const extractedFiles = [];
-
-          // Read each entry in the zip file
-          zipfile.readEntry();
-          zipfile.on('error', function(error) {
-            return failZipUpload(500, error);
-          });
-          zipfile.on('entry', function(entry) {
-            const outputFile = path.resolve(extractDir, entry.fileName);
-            if (!outputFile.startsWith(extractDir + path.sep)) {
-              zipfile.close();
-              return failZipUpload(400, 'ZIP entry path escapes extraction directory');
-            }
-
-            if (/\/$/.test(entry.fileName)) {
-              // If it's a directory, skip it
-              fs.mkdirSync(outputFile, { recursive: true });
-              zipfile.readEntry();
-            } else {
-              fs.mkdirSync(path.dirname(outputFile), { recursive: true });
-              // It's a file, extract it
-              zipfile.openReadStream(entry, function(err, readStream) {
-                if (err) {
-                  return failZipUpload(500, err);
-                }
-
-                const writeStream = fs.createWriteStream(outputFile);
-
-                readStream.on('error', function(error) {
-                  return failZipUpload(500, error);
-                });
-                writeStream.on('error', function(error) {
-                  return failZipUpload(500, error);
-                });
-                writeStream.on('close', function() {
-                  if (zipResponseSent) {
-                    return;
-                  }
-
-                  extractedFiles.push(outputFile);  // Track the extracted file
-                  zipfile.readEntry();  // Continue reading the next entry
-                });
-                readStream.pipe(writeStream);
-              });
-            }
-          });
-
-          // When all entries have been processed
-          zipfile.on('end', function() {
-            console.log(`Extracted ${extractedFiles.length} files`);
-
-            // Find all XML files in the extracted files
-            const xmlFiles = extractedFiles.filter(file => file.endsWith('.xml'));
-            console.log(`Found ${xmlFiles.length} XML files`);
-
-            for (let i = 0; i < xmlFiles.length; i++) {
-              try {
-                const xmlContent = fs.readFileSync(xmlFiles[i], 'utf8');
-                importXMLToDatabase(xmlContent);
-              } catch (error) {
-                console.error('Error importing XML to database:', error);
-                return failZipUpload(500, error);
-              }
-              console.log(`Writing nmap scan to public/nmap/nmap_${currCount + i}.xml`);
-              const filename = path.join(__dirname, `../public/nmap/nmap_${currCount + i}.xml`);
-              fs.copyFileSync(xmlFiles[i], filename);
-            }
-
-            // Return a success response when done
-            finishZipUpload(xmlFiles.length);
-          });
-        });
+        }
         break;
     }
-  });
+  } catch (error) {
+    if (!error.status || error.status >= 500) {
+      console.error(error);
+    }
+    return res.status(error.status || 500).json({ error: error.message || error });
+  }
 });
 
 router.get('/nmap_count', function(req, res, next) {
