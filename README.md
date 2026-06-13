@@ -133,6 +133,33 @@ npm start
 http://localhost:3000
 ```
 
+### Docker
+
+Build and start the application with Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Then open:
+
+```
+http://localhost:3000
+```
+
+The Compose setup persists SQLite data, imported Nmap scans, and uploaded files in named Docker volumes.
+
+To run the image without Compose:
+
+```bash
+docker build -t r3con .
+docker run --rm -p 3000:3000 \
+  -v r3con-data:/app/data \
+  -v r3con-nmap:/app/public/nmap \
+  -v r3con-files:/app/public/files \
+  r3con
+```
+
 ## Features & Usage
 
 ### 1. Nmap Import
