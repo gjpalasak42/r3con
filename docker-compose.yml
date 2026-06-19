@@ -1,0 +1,19 @@
+services:
+  r3con:
+    build: .
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_PATH: /app/data/app.db
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - r3con-data:/app/data
+      - r3con-nmap:/app/public/nmap
+      - r3con-files:/app/public/files
+    restart: unless-stopped
+
+volumes:
+  r3con-data:
+  r3con-nmap:
+  r3con-files:

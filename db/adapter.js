@@ -3,7 +3,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '../app.db');
 
-function createDatabase(dbPath = DEFAULT_DB_PATH) {
+function createDatabase(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   return new DatabaseSync(dbPath);
 }
 
